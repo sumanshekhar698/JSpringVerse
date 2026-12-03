@@ -3,14 +3,21 @@ package dev.codecounty.springai.service;
 
 import dev.codecounty.springai.config.AiModelProperties;
 import dev.codecounty.springai.dto.ChatRequest;
+import dev.codecounty.springai.dto.ChatResponse;
+import dev.codecounty.springai.tools.DateTimeTools;
+import dev.codecounty.springai.tools.FlightStatusTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -19,19 +26,28 @@ import java.util.UUID;
 public class LlmRouter {
 
     private static final Logger log = LoggerFactory.getLogger(LlmRouter.class);
-    private static final String DEFAULT_PROVIDER = "ollama";
     private final Map<String, ChatClient> clients;
+    //    private static final String DEFAULT_PROVIDER = "ollama";
     /*    private static final Map<String, Set<String>> SUPPORTED_MODELS = Map.of(
                 "ollama", Set.of("qwen2.5-coder:7b", "qwen2.5-coder:14b", "llama3", "llama3.2", "mistral"),
                 "openai", Set.of("gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo")
         );*/
     private final AiModelProperties modelProperties;
+    private final DateTimeTools dateTimeTools;
+    private final FlightStatusTools flightStatusTools;
+
+//    @Value("classpath:prompts/aeroclaim-system.st")
+//    private Resource systemPromptResource;
 
     public LlmRouter(
             @Qualifier("ollamaChatClient") ChatClient ollamaChatClient,
             @Qualifier("openAiChatClient") ChatClient openAiChatClient,
-            AiModelProperties modelProperties
+            AiModelProperties modelProperties,
+            DateTimeTools dateTimeTools,
+            FlightStatusTools flightStatusTools
     ) {
+        this.dateTimeTools = dateTimeTools;
+        this.flightStatusTools = flightStatusTools;
         this.clients = Map.of(
                 "ollama", ollamaChatClient,
                 "openai", openAiChatClient
@@ -103,29 +119,51 @@ public class LlmRouter {
         return client;
     }
 
-    public String generate(ChatRequest request) {
+    public ChatResponse  generate(ChatRequest request) {
+//        String resolvedProvider = (request.provider() != null && !request.provider().isBlank())
+//                ? request.provider().trim().toLowerCase()
+//                : DEFAULT_PROVIDER;
+
+
+        // 1. Resolve defaults directly from configuration
         String resolvedProvider = (request.provider() != null && !request.provider().isBlank())
                 ? request.provider().trim().toLowerCase()
-                : DEFAULT_PROVIDER;
+                : modelProperties.defaultProvider();
 
         String resolvedModel = (request.model() != null && !request.model().isBlank())
                 ? request.model().trim()
                 : "default";
 
+// Unique to this specific HTTP transaction:
+        String requestId = UUID.randomUUID().toString().substring(0, 8);
 
-        // Set MDC first so validation errors are traceable
-        MDC.put("requestId", UUID.randomUUID().toString().substring(0, 8));
+// Thread identifier (reused by client across turns, or initialized if null):
+        String conversationId = (request.conversationId() != null
+                && !request.conversationId().isBlank())
+                ? request.conversationId()
+                : UUID.randomUUID().toString();
+
+        // 2. Setup tracing | Set MDC first so validation errors are traceable
+        MDC.put("requestId", requestId);
         MDC.put("provider", resolvedProvider);
         MDC.put("model", resolvedModel);
+        MDC.put("conversationId", conversationId);
 
         try {
-            // Fail-fast if mismatch occurs
-            validateModelCompatibility(resolvedProvider, resolvedModel);
-
+            // 3. Step 1: Validate provider exists in registered clients
             log.info("Dispatching prompt execution");
             ChatClient client = resolveClient(resolvedProvider);
 
-            var promptSpec = client.prompt().user(request.message());
+            // 4. Step 2: Validate model is allowed for that provider | Fail-fast if a mismatch occurs
+            validateModelCompatibility(resolvedProvider, resolvedModel);
+//            String systemPromptText = systemPromptResource.getContentAsString(StandardCharsets.UTF_8);
+
+//            var promptSpec = client.prompt().user(request.message());
+            var promptSpec = client.prompt()
+//                    .system(systemPromptText)
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .user(request.message())
+                    .tools(dateTimeTools, flightStatusTools);// Register tool bean names here:
 
         /*
             If the model is null or blank, your code skips setting promptSpec.options(...).
@@ -140,16 +178,19 @@ public class LlmRouter {
 
             String response = promptSpec.call().content();
             log.info("Prompt generation completed successfully");
-            return response;
+            return new ChatResponse(
+                    conversationId,
+                    response
+            );
         } catch (IllegalArgumentException e) {
             // Let validation errors pass through as-is for a 400 Bad Request
+            log.warn("Validation error: {}", e.getMessage());
             throw e;
         } catch (Exception e) {
-            log.error("Error during prompt generation: {}", e.getMessage(), e);
+            log.error("AI invocation failure: {}", e.getMessage(), e);
             throw new RuntimeException("Failed to generate response from the AI provider", e);
         } finally {
-            // Clear MDC context to avoid leaking information across requests
-            // MDC.clear() wipes out all contextual key-value pairs stored on the current execution thread.
+            // Clear MDC context to avoid leaking information across requests | MDC.clear() wipes out all contextual key-value pairs stored on the current execution thread.
             MDC.clear();
         }
     }

@@ -16,6 +16,11 @@ app:
         - "gpt-4o-mini"
         - "gpt-4-turbo"
         - "gpt-3.5-turbo"
+  flight-api:
+    base-url: "https://api.aviationstack.com/v1"
+    access-key: ${AVIATIONSTACK_API_KEY:}
+    connect-timeout-ms: 3000
+    read-timeout-ms: 4000
 
 management:
   endpoints:
@@ -63,4 +68,6 @@ spring:
     openai:
       api-key: ${OPENAI_API_KEY}
       chat:
-        model: gpt-4o-mini          # Default for OpenAI
+        model: gpt-4o-mini          # Explicit Default for OpenAI
+#  import org.springframework.ai.openai.OpenAiChatOptions;
+#  String defaultModel = OpenAiChatOptions.DEFAULT_CHAT_MODEL;

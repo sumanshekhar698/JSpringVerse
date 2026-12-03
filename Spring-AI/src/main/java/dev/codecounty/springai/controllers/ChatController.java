@@ -1,6 +1,7 @@
 package dev.codecounty.springai.controllers;
 
 import dev.codecounty.springai.dto.ChatRequest;
+import dev.codecounty.springai.dto.ChatResponse;
 import dev.codecounty.springai.dto.ModelMetadataResponse;
 import dev.codecounty.springai.service.LlmRouter;
 import dev.codecounty.springai.service.ProviderHealthService;
@@ -24,7 +25,7 @@ public class ChatController {
     }
 
     @PostMapping("/chat")
-    public String chat(@Valid @RequestBody ChatRequest request) {
+    public ChatResponse chat(@Valid @RequestBody ChatRequest request) {
         return llmRouter.generate(request);
     }
 

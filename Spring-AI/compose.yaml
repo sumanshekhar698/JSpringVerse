@@ -1,5 +1,20 @@
+name: spring_ai_aero_claim
 services:
   ollama:
     image: 'ollama/ollama:latest'
     ports:
       - '11434'
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: spring-ai-db
+    environment:
+      POSTGRES_USER: spring
+      POSTGRES_PASSWORD: spring
+      POSTGRES_DB: springai
+    ports:
+      - "5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
+    name: spring_ai_pgdata
